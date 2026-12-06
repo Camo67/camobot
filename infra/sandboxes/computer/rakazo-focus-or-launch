@@ -11,6 +11,7 @@ exits, so a slow wmctrl listing is not reported as success before focus runs.
 import os
 import subprocess
 import sys
+import time
 
 # Launchers whose process WM_CLASS differs from the launcher name.
 WM_CLASS = {"rakazo-browser": "chromium"}
@@ -31,14 +32,32 @@ def class_matches(field, wanted):
     return wanted.lower() in field.lower().split(".")
 
 
+def read_cmdline(pid):
+    """/proc cmdline for a PID, or None when the process is gone or unreadable.
+
+    A forked child has an empty cmdline until its execve installs the new
+    argument vector, so an immediate read can race the exec and see nothing.
+    Retry briefly: a real process shows its arguments within milliseconds,
+    while a genuinely empty cmdline (a kernel thread) stays empty.
+    """
+    for _attempt in range(20):
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as handle:
+                raw = handle.read()
+        except OSError:
+            return None
+        if raw:
+            return raw
+        time.sleep(0.025)
+    return b""
+
+
 def window_profile(pid):
     """Chromium --user-data-dir for a window PID, or None when it cannot be read."""
     if not str(pid).isdigit():
         return None
-    try:
-        with open(f"/proc/{pid}/cmdline", "rb") as handle:
-            raw = handle.read()
-    except OSError:
+    raw = read_cmdline(pid)
+    if raw is None:
         return None
     args = [arg for arg in raw.split(b"\0") if arg]
     for index, arg in enumerate(args):
